@@ -86,6 +86,57 @@ serve(async (req) => {
         if (review.type === 'host-to-guest') continue;
 
         const channel = review.channelId ? (channelMap[review.channelId] || 'direct') : 'direct';
+      
+      // Find or create a property so we can set property_id on the review
+let propertyId: number | null = null;
+
+if (review.listingId) {
+  const { data: existingProp } = await supabase
+    .from('properties')
+    .select('id')
+    .eq('hostaway_id', review.listingId)
+    .maybeSingle();
+
+  if (existingProp?.id) {
+    propertyId = existingProp.id;
+  } else {
+    const { data: createdProp } = await supabase
+      .from('properties')
+      .insert({
+        hostaway_id: review.listingId,
+        name: review.listingName,
+        location: 'Unknown', // required column
+      })
+      .select('id')
+      .single();
+
+    propertyId = createdProp?.id ?? null;
+  }
+} else {
+  // fallback if listingId is missing
+  const { data: existingProp } = await supabase
+    .from('properties')
+    .select('id')
+    .eq('name', review.listingName)
+    .maybeSingle();
+
+  if (existingProp?.id) {
+    propertyId = existingProp.id;
+  } else {
+    const { data: createdProp } = await supabase
+      .from('properties')
+      .insert({
+        name: review.listingName,
+        location: 'Unknown',
+      })
+      .select('id')
+      .single();
+
+    propertyId = createdProp?.id ?? null;
+  }
+}
+
+
 
         // Upsert the review
         const { data: upsertedReview, error: reviewError } = await supabase
@@ -95,6 +146,7 @@ serve(async (req) => {
             type: review.type,
             status: review.status,
             rating: review.rating,
+            property_id: propertyId,
             public_review: review.publicReview,
             private_review: review.privateReview,
             guest_name: review.guestName,
@@ -137,7 +189,9 @@ serve(async (req) => {
         .select(`
           *,
           review_categories(*)
-        `)
+        `,
+        { count: 'exact' }
+        )
         .order('submitted_at', { ascending: false });
 
       if (filters?.propertyId) {
@@ -188,7 +242,7 @@ serve(async (req) => {
         JSON.stringify({ 
           status: 'success',
           result: reviews,
-          meta: { total: count || reviews?.length || 0, page, limit }
+          meta: { total: count ?? 0, page, limit }
         }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
