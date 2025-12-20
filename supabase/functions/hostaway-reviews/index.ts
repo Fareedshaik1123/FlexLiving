@@ -137,6 +137,43 @@ if (review.listingId) {
 }
 
 
+// Get/create property based on listing name
+const propertyName = review.listingName?.trim();
+
+let propertyId: number | null = null;
+
+if (propertyName) {
+  const { data: existingProperty, error: propFindErr } = await supabase
+    .from("properties")
+    .select("id")
+    .eq("name", propertyName)
+    .maybeSingle();
+
+  if (propFindErr) {
+    console.error("Error finding property:", propFindErr);
+  }
+
+  if (existingProperty?.id) {
+    propertyId = existingProperty.id;
+  } else {
+    // properties.location is NOT NULL in your schema, so put a placeholder for now
+    const { data: newProperty, error: propInsertErr } = await supabase
+      .from("properties")
+      .insert({
+        name: propertyName,
+        location: "Unknown", // <-- required by schema
+      })
+      .select("id")
+      .single();
+
+    if (propInsertErr) {
+      console.error("Error creating property:", propInsertErr);
+    } else {
+      propertyId = newProperty.id;
+    }
+  }
+}
+
 
         // Upsert the review
         const { data: upsertedReview, error: reviewError } = await supabase
@@ -317,6 +354,7 @@ async function syncMockData(supabase: any) {
         hostaway_id: review.id,
         type: review.type,
         status: review.status,
+        property_id: propertyId,
         rating: review.rating,
         public_review: review.publicReview,
         guest_name: review.guestName,
