@@ -1,5 +1,4 @@
 // api/reviews/hostaway.ts
-import type { VercelRequest, VercelResponse } from "@vercel/node";
 
 // Minimal mock dataset in the same shape as the Hostaway example in the PDF.
 // You can expand this list with the “provided JSON” you were given externally.
