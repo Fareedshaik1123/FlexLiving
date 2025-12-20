@@ -42,7 +42,7 @@ function normalizeHostawayReview(r: any) {
   };
 }
 
-export default async function handler(req: VercelRequest, res: VercelResponse) {
+export default async function handler(req: any, res: any) {
   if (req.method !== "GET") {
     return res.status(405).json({ status: "fail", message: "Method not allowed" });
   }
