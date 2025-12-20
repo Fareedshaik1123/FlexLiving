@@ -1,0 +1,7 @@
+project_id = "ixbponznkdmbwosetufv"
+
+[functions.hostaway-reviews]
+verify_jwt = false
+
+[functions.google-reviews]
+verify_jwt = false
