@@ -194,9 +194,19 @@ if (review.listingId) {
         )
         .order('submitted_at', { ascending: false });
 
-      if (filters?.propertyId) {
-        query = query.eq('property_id', filters.propertyId);
-      }
+      const propertyIdFilter: number | undefined = filters?.propertyId;
+let propertyNameForFallback: string | null = null;
+
+if (propertyIdFilter) {
+  const { data: prop } = await supabase
+    .from('properties')
+    .select('name')
+    .eq('id', propertyIdFilter)
+    .maybeSingle();
+
+  propertyNameForFallback = prop?.name ?? null;
+  query = query.eq('property_id', propertyIdFilter);
+}
       if (filters?.channel) {
         query = query.eq('channel', filters.channel);
       }
@@ -238,6 +248,50 @@ if (review.listingId) {
         );
       }
 
+      // Fallback: if a propertyId filter was requested but there are no matches,
+// try matching by listing_name (useful for mock/sandbox data where
+// property_id may not have been populated yet).
+if (propertyIdFilter && (!reviews || reviews.length === 0) && propertyNameForFallback) {
+  let fallbackQuery = supabase
+    .from('reviews')
+    .select(`*, review_categories(*)`, { count: 'exact' })
+    .order('submitted_at', { ascending: false })
+    .eq('listing_name', propertyNameForFallback);
+
+  if (filters?.channel) fallbackQuery = fallbackQuery.eq('channel', filters.channel);
+  if (filters?.rating) fallbackQuery = fallbackQuery.eq('rating', filters.rating);
+  if (filters?.isApproved !== undefined) fallbackQuery = fallbackQuery.eq('is_approved_for_website', filters.isApproved);
+  if (filters?.dateFrom) fallbackQuery = fallbackQuery.gte('submitted_at', filters.dateFrom);
+  if (filters?.dateTo) fallbackQuery = fallbackQuery.lte('submitted_at', filters.dateTo);
+  if (filters?.searchQuery) {
+    fallbackQuery = fallbackQuery.or(
+      `public_review.ilike.%${filters.searchQuery}%,guest_name.ilike.%${filters.searchQuery}%,listing_name.ilike.%${filters.searchQuery}%`
+    );
+  }
+
+  // Pagination
+  const page = filters?.page || 1;
+  const limit = filters?.limit || 20;
+  const from = (page - 1) * limit;
+  const to = from + limit - 1;
+  fallbackQuery = fallbackQuery.range(from, to);
+
+  const { data: fbReviews, error: fbError, count: fbCount } = await fallbackQuery;
+
+  if (!fbError) {
+    reviews = fbReviews;
+    count = fbCount;
+
+    // Apply category filter again for fallback results
+    if (filters?.category && reviews) {
+      reviews = reviews.filter((review: any) =>
+        review.review_categories?.some((cat: any) => cat.category === filters.category)
+      );
+    }
+  }
+}
+
+
       return new Response(
         JSON.stringify({ 
           status: 'success',
@@ -272,9 +326,19 @@ if (review.listingId) {
         .eq('is_approved_for_website', true)
         .order('submitted_at', { ascending: false });
 
-      if (filters?.propertyId) {
-        query = query.eq('property_id', filters.propertyId);
-      }
+      const propertyIdFilter: number | undefined = filters?.propertyId;
+let propertyNameForFallback: string | null = null;
+
+if (propertyIdFilter) {
+  const { data: prop } = await supabase
+    .from('properties')
+    .select('name')
+    .eq('id', propertyIdFilter)
+    .maybeSingle();
+
+  propertyNameForFallback = prop?.name ?? null;
+  query = query.eq('property_id', propertyIdFilter);
+}
 
       const { data: reviews, error } = await query;
 
@@ -282,6 +346,22 @@ if (review.listingId) {
         console.error('Error fetching approved reviews:', error);
         throw error;
       }
+
+      if (propertyIdFilter && (!reviews || reviews.length === 0) && propertyNameForFallback) {
+  const { data: fbReviews, error: fbError } = await supabase
+    .from('reviews')
+    .select(`*, review_categories(*)`)
+    .eq('is_approved_for_website', true)
+    .eq('listing_name', propertyNameForFallback)
+    .order('submitted_at', { ascending: false });
+
+  if (!fbError) {
+    return new Response(
+      JSON.stringify({ status: 'success', result: fbReviews }),
+      { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+}
 
       return new Response(
         JSON.stringify({ status: 'success', result: reviews }),
@@ -309,8 +389,44 @@ async function syncMockData(supabase: any) {
   console.log('Syncing mock review data...');
   
   const mockReviews = generateMockReviews();
+
+  const listingLocationMap: Record<string, string> = {
+  "29 Shoreditch Heights": "London, UK",
+  "15 Marais Studio": "Paris, France",
+  "8 Alfama Terrace": "Lisbon, Portugal",
+  "42 Bab El Oued": "Algiers, Algeria",
+};
+
   
   for (const review of mockReviews) {
+        // Find or create a property so mock reviews can be filtered by property_id
+    let propertyId: number | null = null;
+
+    const { data: existingProp, error: propLookupError } = await supabase
+      .from('properties')
+      .select('id')
+      .eq('name', review.listingName)
+      .maybeSingle();
+
+    if (!propLookupError && existingProp?.id) {
+      propertyId = existingProp.id;
+    } else {
+      const { data: createdProp, error: createPropError } = await supabase
+        .from('properties')
+        .insert({
+          name: review.listingName,
+          location: listingLocationMap[review.listingName] || 'Unknown',
+        })
+        .select('id')
+        .single();
+
+      if (createPropError) {
+        console.error('Error creating property for mock review:', createPropError);
+      } else {
+        propertyId = createdProp?.id ?? null;
+      }
+    }
+
     const { data: upsertedReview, error: reviewError } = await supabase
       .from('reviews')
       .upsert({
@@ -318,6 +434,7 @@ async function syncMockData(supabase: any) {
         type: review.type,
         status: review.status,
         rating: review.rating,
+        property_id: propertyId,
         public_review: review.publicReview,
         guest_name: review.guestName,
         listing_name: review.listingName,
